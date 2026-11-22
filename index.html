@@ -79,6 +79,7 @@
   /* OVERLAY / PANEL */
   .overlay{position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:200;display:none;align-items:flex-end;justify-content:center;}
   .overlay.open{display:flex;}
+  .rec-actions{position:sticky;bottom:-40px;display:flex;gap:10px;margin:8px -20px -40px;padding:12px 20px calc(12px + env(safe-area-inset-bottom));background:var(--bg2);border-top:1px solid var(--border);z-index:2;}
   .panel{background:var(--bg2);border-radius:20px 20px 0 0;width:100%;max-width:480px;max-height:92vh;overflow-y:auto;padding:20px 20px 40px;animation:slideUp 0.25s ease;}
   @keyframes slideUp{from{transform:translateY(100%);}to{transform:translateY(0);}}
   .panel-handle{width:40px;height:4px;background:var(--border);border-radius:2px;margin:0 auto 20px;}
@@ -311,6 +312,9 @@
   .milestone-divider{display:flex;align-items:center;gap:8px;padding:7px 0;border-top:1px dashed var(--accent-light);border-bottom:1px dashed var(--accent-light);margin:3px 0;font-size:11px;color:var(--accent);font-weight:600;}
   .milestone-divider .ms-label{flex:1;}
   .milestone-divider .ms-change{padding:2px 8px;border-radius:6px;border:1px solid var(--accent);background:none;color:var(--accent);font-size:11px;cursor:pointer;font-family:inherit;}
+    .detail-evs { display:flex; flex-wrap:wrap; gap:6px; }
+    .detail-ev { display:inline-flex; align-items:center; gap:5px; font-size:13px; padding:4px 9px; border-radius:12px; color:var(--text1); }
+    .detail-ev i { width:6px; height:6px; border-radius:50%; flex-shrink:0; }
 </style>
 </head>
 <body>
@@ -598,7 +602,7 @@
     <!-- 미정 -->
     <div class="form-group" style="display:flex;align-items:center;gap:10px;padding:2px 0;">
       <label style="display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer;color:var(--text2);">
-        <input type="checkbox" id="rec-unconfirmed" style="width:16px;height:16px;accent-color:var(--accent);">
+        <input type="checkbox" id="rec-unconfirmed" style="width:16px;height:16px;accent-color:var(--accent);" onchange="onRecUnconfirmedChange()">
         미정 (예매 미확정)
       </label>
     </div>
@@ -720,7 +724,8 @@
       <label class="form-label">감상 메모</label>
       <textarea class="form-control" id="rec-memo" placeholder="자유롭게 기록해보세요..."></textarea>
     </div>
-    <div style="display:flex;gap:10px;margin-top:8px;">
+    <!-- 저장·취소는 수정 창 아래에 늘 떠 있게 — 매번 두 번 스크롤해야 했다 (사용자 에이전트 리뷰 11/20) -->
+    <div class="rec-actions">
       <button class="btn btn-primary" style="flex:1;" onclick="saveRecord()">저장</button>
       <button class="btn btn-outline" onclick="closePanel('overlay-record')">취소</button>
     </div>
@@ -2047,6 +2052,17 @@ function openDetail(id, slideFrom) {
   });
   html += '</div>';
 
+  // 이 회차 이벤트 — events.json 을 열 때마다 새로 받으니 나중에 추가된 이벤트도 뜬다.
+  // 기간 안 + 시간이 정해진 이벤트는 그 시간 회차만 (허브 날짜 창과 같은 기준, 사용자 에이전트 리뷰 11/22)
+  {
+    const evs = getEvents().filter(ev => r.date >= ev.startDate && r.date <= (ev.endDate || ev.startDate)
+      && (!ev.times || !ev.times.length || ev.times.includes(r.time)));
+    if (evs.length) html += `<div class="detail-field"><div class="detail-field-label">이벤트</div><div class="detail-field-value detail-evs">${evs.map(ev => {
+      const c = /^#[0-9a-fA-F]{3,8}$/.test(ev.color || '') ? ev.color : 'var(--accent)';
+      return `<span class="detail-ev" style="background:color-mix(in srgb, ${c} 14%, transparent)"><i style="background:${c}"></i>${esc(ev.name)}</span>`;
+    }).join('')}</div></div>`;
+  }
+
   if (r.rating) html += `<div class="detail-field"><div class="detail-field-label">별점</div><div style="color:var(--star);font-size:20px;">${'★'.repeat(r.rating)}${'☆'.repeat(5-r.rating)}</div></div>`;
   if (r.comment) html += `<div class="detail-field"><div class="detail-field-label">한줄 코멘트</div><div class="detail-field-value">${esc(r.comment)}</div></div>`;
 
@@ -2195,8 +2211,14 @@ function removeStampsForRecord(target) {
   return stampChanged;
 }
 
+// 미정과 양도는 같이 켤 수 없다 — 둘 다 켜져 뜻이 애매했다 (사용자 에이전트 리뷰 11/20)
+function onRecUnconfirmedChange() {
+  const t = document.getElementById('rec-transferred');
+  if (document.getElementById('rec-unconfirmed').checked && t.checked) { t.checked = false; onRecTransferredChange(); }
+}
 function onRecTransferredChange() {
   const on = document.getElementById('rec-transferred').checked;
+  if (on) document.getElementById('rec-unconfirmed').checked = false;
   document.getElementById('rec-transfer-to-group').style.display = on ? '' : 'none';
   // 양도면 도장을 달 수 없다. 고를 수 있게 두면 저장 때 조용히 버려져 혼란스럽다.
   const sel = document.getElementById('rec-stamp-board');
@@ -3766,7 +3788,9 @@ function openFromHub() {
   // 시간이 주어졌는데 그 회차 기록이 없으면 다른 회차 기록을 열지 않는다 (캘린더에서 그 날짜를 펼친다)
   const cands = time ? sameDay.filter(r => r.time === time) : sameDay;
   const rec = cands.find(isWatched) || cands[0];
-  if (rec) { openDetail(rec.id); return; }
+  // 허브의 '✏️ 수정'은 &edit=1 을 붙여 온다 — 그 회차 기록이 하나면 바로 수정 창을, 여러 장이면 그날을 펼친다 (11/20)
+  if (q.get('edit') && cands.length === 1) { editRecord(cands[0].id); return; }
+  if (rec && !(q.get('edit') && cands.length > 1)) { openDetail(rec.id); return; }
 
   const tab = document.querySelector('.tab-btn[onclick*="calendar"]');
   if (tab) switchTab('calendar', tab);
