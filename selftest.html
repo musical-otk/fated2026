@@ -497,23 +497,23 @@ t('C. 할인', "옛 이름 '1차·2차 조기예매 할인' 기록이 '조기예
 });
 
 // ── D. 데이터 ─────────────────────────────────────────
-t('D. 데이터', '스케줄 52회차 로드 (1차 25 + 2차 27)', () => {
+t('D. 데이터', '스케줄 81회차 로드 (1차 25 + 2차 27 + 3차 29)', () => {
   const s = W.getSchedule();
-  eq(s.length, 52);
+  eq(s.length, 81);
   ok(s.every(x => g('ROLES').every(r => x[r.key] !== undefined)), '모든 회차에 3배역');
 });
-t('D. 데이터', '배우별 회차 합이 배역마다 52', () => {
+t('D. 데이터', '배우별 회차 합이 배역마다 81', () => {
   const s = W.getSchedule();
   g('ROLES').forEach(role => {
     const total = role.actors.reduce((n, a) => n + s.filter(x => x[role.key] === a).length, 0);
-    eq(total, 52, role.label + ' 합계');
+    eq(total, 81, role.label + ' 합계');
   });
 });
 t('D. 데이터', '월요일 공연이 없음', () => {
   const mon = W.getSchedule().filter(s => new Date(s.date + 'T00:00:00').getDay() === 1);
   eq(mon.map(s => s.date), [], '월 공연없음 — 공식 고지');
 });
-t('D. 데이터', '평일 2회 공연은 수요일뿐 (11/18 + 2차 매주 수)', () => {
+t('D. 데이터', '평일 2회 공연은 수요일·공휴일뿐 (11/18 + 2차·3차 매주 수 + 12/25·1/1)', () => {
   const byDate = {};
   W.getSchedule().forEach(s => { byDate[s.date] = (byDate[s.date] || 0) + 1; });
   const twice = Object.keys(byDate).filter(d => byDate[d] === 2).sort();
@@ -521,15 +521,15 @@ t('D. 데이터', '평일 2회 공연은 수요일뿐 (11/18 + 2차 매주 수)'
     const w = new Date(d + 'T00:00:00').getDay();
     return w >= 1 && w <= 5;   // 월~금
   });
-  eq(weekdayTwice, ['2026-11-18', '2026-11-25', '2026-12-02', '2026-12-09'], '수 4시·8시 — 2차 고지');
+  eq(weekdayTwice, ['2026-11-18', '2026-11-25', '2026-12-02', '2026-12-09', '2026-12-16', '2026-12-23', '2026-12-25', '2026-12-30', '2027-01-01'], '수 4시·8시 + 공휴일 2시·6시 — 2차·3차 고지');
 });
 t('D. 데이터', '이벤트 7건 (11월 이벤트 캘린더)', () => {
   eq(W.getEvents().length, 7);
 });
-t('D. 데이터', '수록 기간이 2026-11-03 ~ 12-13 (2차 오픈분까지)', () => {
+t('D. 데이터', '수록 기간이 2026-11-03 ~ 2027-01-03 (3차 오픈분까지)', () => {
   const d = W.getSchedule().map(s => s.date).sort();
   eq(d[0], '2026-11-03');
-  eq(d[d.length - 1], '2026-12-13');
+  eq(d[d.length - 1], '2027-01-03');
 });
 t('D. 데이터', '달력 기준월 — 개막 전엔 2026년 11월, 이후엔 이번 달', () => {
   W.initCal();
