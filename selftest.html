@@ -523,8 +523,8 @@ t('D. 데이터', '평일 2회 공연은 수요일·공휴일뿐 (11/18 + 2차·
   });
   eq(weekdayTwice, ['2026-11-18', '2026-11-25', '2026-12-02', '2026-12-09', '2026-12-16', '2026-12-23', '2026-12-25', '2026-12-30', '2027-01-01'], '수 4시·8시 + 공휴일 2시·6시 — 2차·3차 고지');
 });
-t('D. 데이터', '이벤트 7건 (11월 이벤트 캘린더)', () => {
-  eq(W.getEvents().length, 7);
+t('D. 데이터', '이벤트 15줄 (11월 이벤트 캘린더, 회차마다 다른 이벤트는 회차별 줄 12/5)', () => {
+  eq(W.getEvents().length, 15);
 });
 t('D. 데이터', '수록 기간이 2026-11-03 ~ 2027-01-03 (3차 오픈분까지)', () => {
   const d = W.getSchedule().map(s => s.date).sort();
@@ -617,6 +617,42 @@ t('B. 회귀', 'B9 — 그 사이 가득 찬 판에 저장해도 다른 기록�
   const hist = boards().find(b => b.id === id).history;
   ok(hist.every(h => !h.recordId), '기존 이력에 recordId 가 붙으면 안 됨');
   eq(rec.stampBoardId, null, '도장이 안 들어갔으니 연동은 풀려야 함');
+});
+
+// ── 달력 막대: 회차별로 나눈 같은 이벤트 합치기 ────────────
+t('V. 달력 막대', '같은 이름·색 이벤트는 이어지는 날끼리 막대 하나 (공연 없는 날 사이는 이어짐, 공연 있는 날을 건너뛰면 따로)', () => {
+  const days = [...new Set(W.getSchedule().map(s => s.date))].sort();
+  const gap = (a, b) => Math.round((new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / 864e5);
+  const ev = (d, color) => ({ name: '막대 검사', color: color || '#123456', startDate: d, endDate: d });
+  const span = list => W.mergeEventSpans(list).map(e => e.startDate + '~' + e.endDate);
+  const i = days.findIndex((d, k) => k + 1 < days.length && gap(d, days[k + 1]) === 1);
+  ok(i >= 0, '연달아 공연하는 날이 있어야 함');
+  eq(span([ev(days[i]), ev(days[i + 1]), ev(days[i + 1])]), [days[i] + '~' + days[i + 1]], '이웃한 날 + 같은 날 두 회차');
+  eq(span([ev(days[i]), ev(days[i + 1], '#654321')]).length, 2, '색이 다르면 따로');
+  const j = days.findIndex((d, k) => k + 1 < days.length && gap(d, days[k + 1]) > 1);
+  if (j >= 0) eq(span([ev(days[j]), ev(days[j + 1])]), [days[j] + '~' + days[j + 1]], '공연 없는 날만 끼면 하나');
+  const k = days.findIndex((d, n) => n + 2 < days.length);
+  eq(span([ev(days[k]), ev(days[k + 2])]).length, 2, '사이에 공연 있는 날이 빠지면 따로');
+  const real = W.getEvents();
+  const solo = real.filter(e => real.filter(x => x.name === e.name && x.color === e.color).length === 1);
+  solo.forEach(e => ok(W.mergeEventSpans(real).some(m => m.name === e.name && m.startDate === e.startDate && m.endDate === e.endDate), '혼자인 이벤트는 그대로: ' + e.name));
+});
+
+// ── 날짜 창: 회차별로 나뉜 같은 이름 이벤트 묶기 ────────────
+t('V. 달력 막대', '날짜 창 이벤트 — 같은 이름·같은 설명은 한 줄(시간 없이), 설명이 다르면 회차 순 한 줄씩 + 시간 + 회차별 설명(공통 끝 괄호는 뺌)', () => {
+  const ev = (time, desc, name) => ({ name: name || '묶기 검사', color: '#123456', startDate: '2026-01-01', endDate: '2026-01-01', times: time ? [time] : undefined, description: desc, url: 'https://x.com/a' });
+  let r = W.groupDayEvents([ev('18:00', '같은 말'), ev('14:00', '같은 말')]);
+  eq(r.length, 1, '설명이 같으면 한 줄');
+  eq(r[0].own, '', '설명은 안 붙임');
+  eq(r[0].times, '', '같은 설명 줄의 시간');
+  eq(W.groupDayEvents([ev('', '막공'), ev('', '막공')]).map(x => x.times + '|' + x.own), ['|'], '시간 없는 같은 이벤트 둘 → 한 줄');
+  r = W.groupDayEvents([ev('19:00', 'M13 나를 잊고 (공통 안내. 4종)'), ev('', '딴 이벤트', '다른 이름'), ev('15:00', 'M4 별 헤는 밤 (공통 안내. 4종)')]);
+  eq(r.map(x => x.ev.name + '|' + x.times + '|' + x.own), ['묶기 검사|15:00|M4 별 헤는 밤', '묶기 검사|19:00|M13 나를 잊고', '다른 이름||'], '시간 순 + 공통 끝 괄호 뺌 + 다른 이름은 그대로');
+  r = W.groupDayEvents([ev('19:00', 'B (나)'), ev('15:00', 'A (가)')]);
+  eq(r.map(x => x.own), ['A (가)', 'B (나)'], '끝 괄호가 서로 다르면 설명 전체');
+  eq(W.groupDayEvents([ev('19:00', 'B (안내(촬영 불가), 끝.)'), ev('15:00', 'A (안내(촬영 불가), 끝.)')]).map(x => x.own), ['A', 'B'], '공통 끝 괄호 안에 괄호가 또 있어도 뺌');
+  const src = W.renderCalDayPanel.toString();
+  ok(src.includes('groupDayEvents(') && src.includes('esc(times)') && src.includes('esc(own)') && src.includes('안내 ↗'), '날짜 창이 묶기를 쓰고 글자를 이스케이프하며 안내 링크를 줄마다 둔다');
 });
 
 // ── 실행 ──────────────────────────────────────────────

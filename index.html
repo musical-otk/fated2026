@@ -152,6 +152,8 @@
   a.cal-session-add{text-decoration:none;display:inline-block;line-height:1.4;}
   .cal-event-dot{width:8px;height:8px;border-radius:50%;flex-shrink:0;}
   .cal-event-name{flex:1;font-size:12px;font-weight:600;min-width:0;word-break:keep-all;}
+  .cal-event-time{color:var(--text3);font-weight:500;margin-left:4px;}
+  .cal-event-desc{color:var(--text2);font-weight:500;font-size:.88em;margin-top:2px;}
 
   /* STATS */
   .stats-table{width:100%;border-collapse:collapse;font-size:13px;}
@@ -2739,7 +2741,7 @@ function renderCalendar() {
 
   // 이벤트 세그먼트
   const segments = [];
-  events.forEach(ev => {
+  mergeEventSpans(events).forEach(ev => {
     if (ev.endDate < monthStart || ev.startDate > monthEnd) return;
     const cs = ev.startDate < monthStart ? monthStart : ev.startDate;
     const ce = ev.endDate   > monthEnd   ? monthEnd   : ev.endDate;
@@ -2815,9 +2817,64 @@ function renderCalendar() {
   else document.getElementById('cal-day-records').innerHTML = '';
 }
 
+// 같은 이름·색 이벤트(회차별로 나뉜 것)는 이어지는 날끼리 달력 막대 하나로 합친다.
+// 사이에 공연 없는 날만 끼어 있으면 이어진 것으로 본다. 날짜를 눌렀을 때 나오는 상세는 원래 이벤트를 그대로 쓴다.
+function mergeEventSpans(events) {
+  const showDays = [...new Set(getSchedule().map(s => s.date))];
+  const nextDay = d => { const x = new Date(d + 'T00:00:00'); x.setDate(x.getDate() + 1);
+    return `${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,'0')}-${String(x.getDate()).padStart(2,'0')}`; };
+  const joins = (end, start) => start <= nextDay(end)
+    || (showDays.length > 0 && !showDays.some(d => d > end && d < start));
+  const groups = new Map();
+  events.forEach((ev, i) => {
+    const k = ev.name + '\u0000' + ev.color;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push({ ev, i });
+  });
+  const runs = [];
+  groups.forEach(list => {
+    list.sort((a, b) => a.ev.startDate.localeCompare(b.ev.startDate));
+    let run = null;
+    list.forEach(({ ev, i }) => {
+      if (run && joins(run.ev.endDate, ev.startDate)) {
+        if (ev.endDate > run.ev.endDate) run.ev.endDate = ev.endDate;
+      } else { run = { ev: { ...ev }, i }; runs.push(run); }
+    });
+  });
+  return runs.sort((a, b) => a.i - b.i).map(r => r.ev);   // 막대 줄 배치는 원래 이벤트 순서대로
+}
 function calDayClick(ds) {
   if (calSelectedDs === ds) { calSelectedDs = null; document.getElementById('cal-day-records').innerHTML = ''; renderCalendar(); return; }
   calSelectedDs = ds; renderCalendar();
+}
+// 날짜 창 이벤트 묶기 — 회차별로 나뉜 같은 이름 이벤트를 한 묶음으로 본다.
+// 설명이 모두 같으면 한 줄(시간·설명 없이), 다르면 회차(시간) 순으로 한 줄씩 + 시간 + 회차마다 다른 설명.
+// 모든 줄이 같은 끝 괄호 문장 '( … )' 로 끝나면 그 공통 부분은 빼고 보여 준다.
+function groupDayEvents(evs) {
+  const groups = [];
+  evs.forEach(ev => { const g = groups.find(x => x[0].name === ev.name); if (g) g.push(ev); else groups.push([ev]); });
+  const d = e => e.description || '';
+  const first = e => (e.times && e.times[0]) || '';
+  const rows = [];
+  groups.forEach(grp => {
+    if (grp.every(e => d(e) === d(grp[0]))) {
+      rows.push({ ev: grp[0], times: '', own: '' });
+      return;
+    }
+    const sfx = s => {   // 끝의 '( … )' — 안에 괄호가 또 있어도 짝을 맞춰 찾는다
+      const t = s.trimEnd(); if (!t.endsWith(')')) return '';
+      for (let i = t.length - 1, depth = 0; i >= 0; i--) {
+        if (t[i] === ')') depth++;
+        else if (t[i] === '(' && --depth === 0) return i > 0 ? s.slice(i) : '';
+      }
+      return '';
+    };
+    const cs = sfx(d(grp[0]));
+    const cut = cs && grp.every(e => sfx(d(e)) === cs) ? cs.length : 0;
+    grp.slice().sort((a, b) => first(a).localeCompare(first(b)))
+      .forEach(e => rows.push({ ev: e, times: (e.times || []).join(' · '), own: d(e).slice(0, d(e).length - cut).trim() }));
+  });
+  return rows;
 }
 function renderCalDayPanel(ds, daySch, doneSet, bookedSet, records) {
   const dow  = ['일','월','화','수','목','금','토'];
@@ -2827,15 +2884,17 @@ function renderCalDayPanel(ds, daySch, doneSet, bookedSet, records) {
   let html = `<div class="cal-day-panel"><div class="cal-day-panel-title">${dateLabel}</div>`;
 
   // 이 날짜에 걸린 특전·이벤트 — 오른쪽 버튼으로 공식 안내(X 게시물) 이동
-  getEvents()
-    .filter(ev => ds >= ev.startDate && ds <= ev.endDate)
-    .forEach(ev => {
+  const dayEvents = getEvents().filter(ev => ds >= ev.startDate && ds <= ev.endDate);
+  groupDayEvents(dayEvents).forEach(({ ev, times, own }) => {
       const link = ev.url
         ? `<a class="cal-session-add" href="${esc(ev.url)}" target="_blank" rel="noopener">안내 ↗</a>`
         : '';
       html += `<div class="cal-session-row">`
             + `<span class="cal-event-dot" style="background:${esc(ev.color||'var(--accent)')};"></span>`
-            + `<div class="cal-event-name">${esc(ev.name)}</div>${link}</div>`;
+            + `<div class="cal-event-name">${esc(ev.name)}`
+            + (times ? ` <span class="cal-event-time">${esc(times)}</span>` : '')
+            + (own ? `<div class="cal-event-desc">${esc(own)}</div>` : '')
+            + `</div>${link}</div>`;
     });
 
   const sorted = [...daySch].sort((a,b)=>a.time.localeCompare(b.time));
